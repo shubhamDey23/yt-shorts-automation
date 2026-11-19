@@ -1,0 +1,19 @@
+# Temporary build outputs
+build_tmp/
+
+# Python cache and environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment and OAuth credentials
+.env
+client_secret.json
+
+# Media files and subtitle artifacts
+*.mp4
+*.mp3
+*.jpg
+*.ass
+

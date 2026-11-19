@@ -4,6 +4,7 @@ Automated 9:16 YouTube Shorts Pipeline (Suspense/Horror & Eerie Facts)
 100% Free Stack: Gemini API -> edge-tts -> faster-whisper -> Pollinations.ai -> FFmpeg -> YouTube Data API v3
 """
 
+import argparse
 import asyncio
 import json
 import os
@@ -13,6 +14,13 @@ import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
+
+# Load environment variables from .env if python-dotenv is installed
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 import edge_tts
 import requests
@@ -27,15 +35,16 @@ WORK_DIR = Path("build_tmp")
 ASSETS_DIR = Path("assets")
 HISTORY_FILE = Path("history.json")
 
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-YOUTUBE_CLIENT_ID = os.environ["YOUTUBE_CLIENT_ID"]
-YOUTUBE_CLIENT_SECRET = os.environ["YOUTUBE_CLIENT_SECRET"]
-YOUTUBE_REFRESH_TOKEN = os.environ["YOUTUBE_REFRESH_TOKEN"]
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+YOUTUBE_CLIENT_ID = os.getenv("YOUTUBE_CLIENT_ID", "")
+YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET", "")
+YOUTUBE_REFRESH_TOKEN = os.getenv("YOUTUBE_REFRESH_TOKEN", "")
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "")
 VIDEO_THEME = os.getenv("VIDEO_THEME", "auto").lower()  # auto | horror | facts
 YOUTUBE_PRIVACY = os.getenv("YOUTUBE_PRIVACY", "private")  # private | unlisted | public
+SKIP_UPLOAD = os.getenv("SKIP_UPLOAD", "false").lower() in ("true", "1", "yes")
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 
@@ -53,13 +62,19 @@ def save_history(topics: list[str]) -> None:
     HISTORY_FILE.write_text(json.dumps(topics[-200:], indent=2), encoding="utf-8")
 
 
-def pick_theme(history_count: int) -> str:
-    if VIDEO_THEME in ("horror", "facts"):
-        return VIDEO_THEME
+def pick_theme(history_count: int, theme_override: str | None = None) -> str:
+    selected = (theme_override or VIDEO_THEME).lower()
+    if selected in ("horror", "facts"):
+        return selected
     return "horror" if history_count % 2 == 0 else "facts"
 
 
 def generate_script(theme: str, past_topics: list[str]) -> dict:
+    if not GEMINI_API_KEY:
+        raise ValueError(
+            "Missing GEMINI_API_KEY. Please set GEMINI_API_KEY in your environment or .env file."
+        )
+
     avoid_list = ", ".join(past_topics[-30:]) if past_topics else "None"
     style_note = (
         "chilling, eerie suspense micro-story or unexplained creepy phenomenon"
@@ -258,6 +273,19 @@ def assemble_final_video(
 
 
 def upload_to_youtube(video_path: Path, title: str, description: str, tags: list[str]) -> str:
+    missing_creds = []
+    if not YOUTUBE_CLIENT_ID:
+        missing_creds.append("YOUTUBE_CLIENT_ID")
+    if not YOUTUBE_CLIENT_SECRET:
+        missing_creds.append("YOUTUBE_CLIENT_SECRET")
+    if not YOUTUBE_REFRESH_TOKEN:
+        missing_creds.append("YOUTUBE_REFRESH_TOKEN")
+    if missing_creds:
+        raise ValueError(
+            f"Missing YouTube OAuth credentials: {', '.join(missing_creds)}. "
+            "Set them in your .env file or GitHub Secrets."
+        )
+
     creds = Credentials(
         token=None,
         refresh_token=YOUTUBE_REFRESH_TOKEN,
@@ -290,11 +318,33 @@ def upload_to_youtube(video_path: Path, title: str, description: str, tags: list
     return response["id"]
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Automated 9:16 YouTube Shorts Pipeline (Suspense/Horror & Eerie Facts)"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Generate and render build_tmp/final_short.mp4 locally without uploading to YouTube or updating history.json",
+    )
+    parser.add_argument(
+        "--theme",
+        choices=["auto", "horror", "facts"],
+        default=None,
+        help="Override video theme (default: from VIDEO_THEME env or auto-alternating)",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
+    args = parse_args()
+    is_dry_run = args.dry_run or SKIP_UPLOAD
+
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     history = load_history()
-    theme = pick_theme(len(history))
-    print(f"[{datetime.now(timezone.utc).isoformat()}] Generating {theme} Short...")
+    theme = pick_theme(len(history), args.theme)
+    mode_str = " [DRY-RUN MODE]" if is_dry_run else ""
+    print(f"[{datetime.now(timezone.utc).isoformat()}] Generating {theme} Short...{mode_str}")
 
     script = generate_script(theme, history)
     scenes = script["scenes"]
@@ -332,6 +382,12 @@ def main() -> None:
 
     final_mp4 = WORK_DIR / "final_short.mp4"
     assemble_final_video(scene_clips, full_voice, ass_path, final_mp4, theme)
+
+    if is_dry_run:
+        print(f"\n[DRY-RUN] Render completed successfully!")
+        print(f"[DRY-RUN] Local video preview available at: {final_mp4.resolve()}")
+        print(f"[DRY-RUN] Skipping YouTube upload and history.json update.")
+        return
 
     video_id = upload_to_youtube(final_mp4, script["title"], script["description"], script["tags"])
     print(f"Uploaded successfully! YouTube Video ID: {video_id}")

@@ -33,6 +33,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
       - name: Install FFmpeg
         run: |
@@ -42,7 +43,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests edge-tts faster-whisper google-api-python-client google-auth
+          pip install -r requirements.txt
 
       - name: Generate and upload YouTube Short
         env:
@@ -52,7 +53,7 @@ jobs:
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           VIDEO_THEME: ${{ github.event.inputs.theme || 'auto' }}
-          YOUTUBE_PRIVACY: "private"
+          YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
         run: python generate_and_upload_short.py
 
       - name: Commit updated topic history
